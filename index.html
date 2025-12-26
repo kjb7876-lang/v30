@@ -1,0 +1,845 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/x-icon" href="./favicon.ico" />
+    <!-- CRITICAL: Mobile viewport settings for iOS/Android - FIXED FOR MOBILE DISPLAY BUG -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no, maximum-scale=1" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="format-detection" content="telephone=no" />
+    <title>Nightmare Hunter</title>
+    
+    <style>
+      /* CSS Custom Properties for dynamic viewport handling */
+      :root {
+        --vvh: 1vh; /* Visual Viewport Height - updated by JS */
+        --game-width: 100vw;
+        --game-height: 100vh;
+      }
+      
+      * {
+        box-sizing: border-box;
+        -webkit-tap-highlight-color: transparent;
+      }
+      
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #000000;
+        touch-action: none;
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        -moz-user-select: none;
+             user-select: none;
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        overscroll-behavior: none;
+        -webkit-overflow-scrolling: touch;
+      }
+      
+      /* Game container - FULLSCREEN with NO black bars
+       * Uses visualViewport height for true fullscreen on mobile
+       * ENVELOP mode ensures canvas covers entire container */
+      #game-container {
+        position: fixed;
+        inset: 0;
+        width: 100vw;
+        height: calc(var(--vvh, 1vh) * 100);
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        background: #000000;
+        touch-action: none;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
+      
+      /* Canvas should fill container completely with ENVELOP mode
+       * Remove max-width/max-height constraints to allow full coverage */
+      #game-container canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        -o-object-fit: cover;
+           object-fit: cover;
+        touch-action: none;
+      }
+      
+      /* UI Overlay Root - syncs perfectly with canvas position via JS */
+      #ui-overlay-root {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 1000;
+        overflow: hidden;
+        touch-action: none;
+        -webkit-tap-highlight-color: transparent;
+        -moz-user-select: none;
+             user-select: none;
+        -webkit-user-select: none;
+      }
+      
+      /* UI overlay children can have pointer events */
+      #ui-overlay-root .ui-interactive {
+        pointer-events: auto;
+      }
+      
+      /* Debug overlay for mobile error display - ALWAYS visible when errors occur */
+      #debug-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        max-height: 40%;
+        overflow-y: auto;
+        background: rgba(0, 0, 0, 0.95);
+        color: #ff6b6b;
+        font-family: 'Courier New', monospace;
+        font-size: 10px;
+        line-height: 1.3;
+        padding: 6px;
+        z-index: 99999;
+        display: none;
+        word-wrap: break-word;
+        white-space: pre-wrap;
+        touch-action: pan-y;
+        -webkit-overflow-scrolling: touch;
+        pointer-events: auto;
+      }
+      
+      #debug-overlay.visible {
+        display: block;
+      }
+      
+      #debug-overlay .error-header {
+        color: #ff4444;
+        font-weight: bold;
+        margin-bottom: 2px;
+        font-size: 11px;
+      }
+      
+      #debug-overlay .error-message {
+        color: #ffaaaa;
+        margin-bottom: 6px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid #333;
+      }
+      
+      #debug-overlay .debug-info {
+        color: #88ff88;
+        font-size: 9px;
+        margin-bottom: 4px;
+        padding: 4px;
+        background: rgba(0,100,0,0.2);
+        border-radius: 3px;
+      }
+      
+      #debug-overlay .close-btn {
+        position: absolute;
+        top: 2px;
+        right: 6px;
+        color: #888;
+        font-size: 18px;
+        cursor: pointer;
+        padding: 4px 8px;
+        pointer-events: auto;
+      }
+      
+      /* Watchdog overlay - shows when game is stuck */
+      #watchdog-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.98);
+        color: white;
+        font-family: Arial, sans-serif;
+        display: none;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        text-align: center;
+        z-index: 99997;
+        padding: 20px;
+      }
+      
+      #watchdog-overlay.visible {
+        display: flex;
+      }
+      
+      #watchdog-overlay h2 {
+        color: #ffcc00;
+        margin-bottom: 12px;
+        font-size: 18px;
+      }
+      
+      #watchdog-overlay p {
+        color: #aaa;
+        margin-bottom: 16px;
+        font-size: 13px;
+        max-width: 300px;
+      }
+      
+      #watchdog-overlay .status {
+        color: #88ff88;
+        font-size: 11px;
+        margin-bottom: 20px;
+      }
+      
+      #watchdog-overlay button {
+        padding: 12px 28px;
+        font-size: 15px;
+        background: #7c3aed;
+        color: white;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        touch-action: manipulation;
+        margin: 5px;
+      }
+      
+      /* WebGL context lost overlay */
+      #webgl-lost-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.95);
+        color: white;
+        font-family: Arial, sans-serif;
+        display: none;
+        flex-direction: column;
+        justify-content: center;
+        align-items: center;
+        text-align: center;
+        z-index: 99998;
+        padding: 20px;
+      }
+      
+      #webgl-lost-overlay.visible {
+        display: flex;
+      }
+      
+      #webgl-lost-overlay h2 {
+        color: #ff6b6b;
+        margin-bottom: 16px;
+        font-size: 20px;
+      }
+      
+      #webgl-lost-overlay p {
+        color: #aaa;
+        margin-bottom: 24px;
+        font-size: 14px;
+      }
+      
+      #webgl-lost-overlay .countdown {
+        color: #88ff88;
+        font-size: 12px;
+        margin-bottom: 16px;
+      }
+      
+      #webgl-lost-overlay button {
+        padding: 12px 32px;
+        font-size: 16px;
+        background: #7c3aed;
+        color: white;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      
+      /* Safe area handling for notched devices */
+      @supports (padding: env(safe-area-inset-top)) {
+        #game-container {
+          padding-top: env(safe-area-inset-top);
+          padding-bottom: env(safe-area-inset-bottom);
+          padding-left: env(safe-area-inset-left);
+          padding-right: env(safe-area-inset-right);
+        }
+      }
+      
+      /* Fallback for dvh support */
+      @supports (height: 100dvh) {
+        #game-container {
+          height: 100dvh;
+        }
+      }
+    </style>
+    <script type="module" crossorigin src="./assets/index-CoPt1LhC.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CO30n22T.css">
+  </head>
+  <body>
+    <div id="game-container">
+      <!-- UI Overlay Root - positioned exactly on top of canvas -->
+      <div id="ui-overlay-root"></div>
+    </div>
+    
+    <!-- Debug overlay for mobile error display -->
+    <div id="debug-overlay">
+      <span class="close-btn" onclick="document.getElementById('debug-overlay').classList.remove('visible')">&times;</span>
+      <div id="debug-content"></div>
+    </div>
+    
+    <!-- Watchdog overlay - game stuck detection -->
+    <div id="watchdog-overlay">
+      <h2>⏳ Loading Taking Too Long</h2>
+      <p>The game appears to be stuck. This might be due to graphics issues on your device.</p>
+      <div class="status" id="watchdog-status">Attempting recovery...</div>
+      <button onclick="window.location.reload()">Reload Game</button>
+      <button onclick="window.forceCanvasFallback && window.forceCanvasFallback()">Try Safe Mode</button>
+    </div>
+    
+    <!-- WebGL context lost overlay -->
+    <div id="webgl-lost-overlay">
+      <h2>Graphics Error</h2>
+      <p>The game's graphics context was lost.<br>This can happen due to low memory or background activity.</p>
+      <div class="countdown" id="webgl-countdown">Auto-recovering in 3s...</div>
+      <button onclick="window.location.reload()">Reload Now</button>
+    </div>
+    
+    <!-- Global error handlers & Mobile fixes - MUST load before main.ts -->
+    <script>
+      (function() {
+        'use strict';
+        
+        // ===== 1. VISUAL VIEWPORT HEIGHT FIX (iOS/Android address bar) =====
+        // CRITICAL: Prevents "different screen" bug on mobile by using visualViewport.height
+        // Also triggers Phaser scale refresh for proper ENVELOP mode coverage
+        var lastVvh = 0;
+        var vvhUpdatePending = false;
+        
+        function updateViewportHeight() {
+          if (vvhUpdatePending) return;
+          vvhUpdatePending = true;
+          
+          requestAnimationFrame(function() {
+            vvhUpdatePending = false;
+            try {
+              var vh;
+              if (window.visualViewport && window.visualViewport.height > 0) {
+                vh = window.visualViewport.height * 0.01;
+              } else if (window.innerHeight > 0) {
+                vh = window.innerHeight * 0.01;
+              } else {
+                vh = document.documentElement.clientHeight * 0.01 || 7.68; // fallback
+              }
+              
+              // Guard against non-finite values
+              if (!Number.isFinite(vh) || vh <= 0) {
+                vh = window.innerHeight > 0 ? window.innerHeight * 0.01 : 7.68;
+              }
+              
+              // Only update if value changed significantly (> 0.5px difference)
+              if (Math.abs(vh - lastVvh) > 0.005) {
+                lastVvh = vh;
+                document.documentElement.style.setProperty('--vvh', vh + 'px');
+                
+                // CRITICAL: Trigger Phaser scale refresh for ENVELOP mode
+                // This ensures canvas resizes properly to cover full viewport
+                if (window.game && window.game.scale) {
+                  try {
+                    window.game.scale.refresh();
+                  } catch (e) {
+                    console.warn('[VVH] Scale refresh error:', e);
+                  }
+                }
+              }
+            } catch (e) {
+              console.warn('[VVH] Update error:', e);
+              document.documentElement.style.setProperty('--vvh', '1vh');
+            }
+          });
+        }
+        
+        // Initial update
+        updateViewportHeight();
+        
+        // Update on viewport changes
+        window.addEventListener('resize', function() {
+          updateViewportHeight();
+          // Also refresh Phaser scale on resize
+          if (window.game && window.game.scale) {
+            try { window.game.scale.refresh(); } catch(e) {}
+          }
+        }, { passive: true });
+        
+        window.addEventListener('orientationchange', function() {
+          // Multiple delayed updates for orientation change (browser needs time to settle)
+          setTimeout(updateViewportHeight, 50);
+          setTimeout(updateViewportHeight, 150);
+          setTimeout(updateViewportHeight, 300);
+          setTimeout(function() {
+            updateViewportHeight();
+            syncUIOverlay();
+            // Force Phaser scale refresh after orientation settles
+            if (window.game && window.game.scale) {
+              try { window.game.scale.refresh(); } catch(e) {}
+            }
+          }, 500);
+        });
+        
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', function() {
+            updateViewportHeight();
+            // Trigger Phaser refresh on visualViewport resize (iOS address bar)
+            if (window.game && window.game.scale) {
+              try { window.game.scale.refresh(); } catch(e) {}
+            }
+          }, { passive: true });
+          window.visualViewport.addEventListener('scroll', updateViewportHeight, { passive: true });
+        }
+        
+        // ===== 2. UI OVERLAY SYNC - Canvas rect based positioning =====
+        // CRITICAL: Prevents "different screen" look by syncing overlay to canvas exactly
+        var lastSyncRect = { left: 0, top: 0, width: 0, height: 0 };
+        var syncPending = false;
+        var syncRetryCount = 0;
+        var maxSyncRetries = 5;
+        
+        function syncUIOverlay() {
+          if (syncPending) return;
+          syncPending = true;
+          
+          requestAnimationFrame(function() {
+            syncPending = false;
+            
+            try {
+              var container = document.getElementById('game-container');
+              var overlay = document.getElementById('ui-overlay-root');
+              var canvas = container ? container.querySelector('canvas') : null;
+              
+              if (!overlay || !container) return;
+              
+              if (canvas) {
+                var rect = canvas.getBoundingClientRect();
+                var containerRect = container.getBoundingClientRect();
+                
+                // GUARD: Skip if rect values are 0 or non-finite
+                var w = rect.width;
+                var h = rect.height;
+                var l = rect.left - containerRect.left;
+                var t = rect.top - containerRect.top;
+                
+                if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+                  // Non-finite or zero dimensions - retry on next frame
+                  syncRetryCount++;
+                  if (syncRetryCount < maxSyncRetries) {
+                    setTimeout(syncUIOverlay, 100);
+                  }
+                  return;
+                }
+                
+                syncRetryCount = 0; // Reset retry count on success
+                
+                // Skip update if rect hasn't changed significantly
+                if (Math.abs(l - lastSyncRect.left) < 1 &&
+                    Math.abs(t - lastSyncRect.top) < 1 &&
+                    Math.abs(w - lastSyncRect.width) < 1 &&
+                    Math.abs(h - lastSyncRect.height) < 1) {
+                  return;
+                }
+                
+                lastSyncRect = { left: l, top: t, width: w, height: h };
+                
+                // Sync overlay to canvas position and size
+                overlay.style.position = 'absolute';
+                overlay.style.left = l + 'px';
+                overlay.style.top = t + 'px';
+                overlay.style.width = w + 'px';
+                overlay.style.height = h + 'px';
+              } else {
+                // No canvas yet - fill container
+                overlay.style.position = 'absolute';
+                overlay.style.left = '0';
+                overlay.style.top = '0';
+                overlay.style.width = '100%';
+                overlay.style.height = '100%';
+              }
+            } catch (e) {
+              console.warn('[UIOverlay] Sync error:', e);
+            }
+          });
+        }
+        
+        // Expose for external use
+        window.syncUIOverlay = syncUIOverlay;
+        
+        // Sync overlay on resize/orientation
+        window.addEventListener('resize', syncUIOverlay, { passive: true });
+        window.addEventListener('orientationchange', function() {
+          setTimeout(syncUIOverlay, 100);
+          setTimeout(syncUIOverlay, 300);
+          setTimeout(syncUIOverlay, 500);
+        });
+        
+        // Continuous sync via requestAnimationFrame (throttled to ~10fps for performance)
+        var lastRafSyncTime = 0;
+        function rafSync(now) {
+          if (now - lastRafSyncTime > 100) { // Sync every 100ms max
+            lastRafSyncTime = now;
+            syncUIOverlay();
+          }
+          requestAnimationFrame(rafSync);
+        }
+        requestAnimationFrame(rafSync);
+        
+        // ===== 3. DEBUG OVERLAY MANAGEMENT =====
+        var errors = [];
+        var maxErrors = 10;
+        var gameInfo = {
+          renderer: 'unknown',
+          scene: 'unknown',
+          step: 'init',
+          dpr: window.devicePixelRatio || 1,
+          isMobile: 'ontouchstart' in window || navigator.maxTouchPoints > 0,
+          viewportWidth: 0,
+          viewportHeight: 0,
+          canvasRect: 'N/A'
+        };
+        
+        function showError(type, message, stack) {
+          var debugOverlay = document.getElementById('debug-overlay');
+          var debugContent = document.getElementById('debug-content');
+          
+          if (!debugOverlay || !debugContent) return;
+          
+          var timestamp = new Date().toLocaleTimeString();
+          
+          errors.push({
+            type: type,
+            message: message,
+            stack: stack,
+            time: timestamp
+          });
+          
+          if (errors.length > maxErrors) {
+            errors.shift();
+          }
+          
+          // Update viewport info
+          gameInfo.viewportWidth = window.innerWidth;
+          gameInfo.viewportHeight = window.innerHeight;
+          
+          var canvas = document.querySelector('#game-container canvas');
+          if (canvas) {
+            var rect = canvas.getBoundingClientRect();
+            gameInfo.canvasRect = Math.round(rect.width) + 'x' + Math.round(rect.height);
+          }
+          
+          // Build HTML with enhanced info
+          var html = '<div class="debug-info">';
+          html += 'Device: ' + (gameInfo.isMobile ? 'Mobile' : 'Desktop');
+          html += ' | DPR: ' + gameInfo.dpr.toFixed(1);
+          html += ' | Renderer: ' + gameInfo.renderer;
+          html += '<br>Scene: ' + gameInfo.scene;
+          html += ' | Step: ' + gameInfo.step;
+          html += '<br>Viewport: ' + gameInfo.viewportWidth + 'x' + gameInfo.viewportHeight;
+          html += ' | Canvas: ' + gameInfo.canvasRect;
+          html += '</div>';
+          
+          for (var i = errors.length - 1; i >= 0; i--) {
+            var err = errors[i];
+            html += '<div class="error-header">[' + err.time + '] ' + err.type + '</div>';
+            html += '<div class="error-message">' + err.message;
+            if (err.stack) {
+              html += '\n' + err.stack;
+            }
+            html += '</div>';
+          }
+          
+          debugContent.innerHTML = html;
+          debugOverlay.classList.add('visible');
+        }
+        
+        // Update game info
+        window.updateGameDebugInfo = function(info) {
+          if (info.renderer) gameInfo.renderer = info.renderer;
+          if (info.scene) gameInfo.scene = info.scene;
+          if (info.step) gameInfo.step = info.step;
+        };
+        
+        // ===== 4. GLOBAL ERROR HANDLERS =====
+        window.onerror = function(message, source, lineno, colno, error) {
+          var errorMessage = message || 'Unknown error';
+          var stack = '';
+          
+          if (error && error.stack) {
+            stack = error.stack.substring(0, 500);
+          } else if (source) {
+            stack = 'at ' + source + ':' + lineno + ':' + colno;
+          }
+          
+          console.error('[Global Error]', errorMessage, stack);
+          showError('Error', String(errorMessage), stack);
+          
+          // Prevent crash - return true to mark as handled
+          return true;
+        };
+        
+        window.addEventListener('unhandledrejection', function(event) {
+          var reason = event.reason;
+          var message = 'Promise rejected';
+          var stack = '';
+          
+          if (reason) {
+            if (typeof reason === 'string') {
+              message = reason;
+            } else if (reason.message) {
+              message = reason.message;
+              if (reason.stack) {
+                stack = reason.stack.substring(0, 500);
+              }
+            } else {
+              try {
+                message = JSON.stringify(reason).substring(0, 200);
+              } catch (e) {
+                message = 'Unknown promise rejection';
+              }
+            }
+          }
+          
+          console.warn('[Unhandled Rejection]', message, stack);
+          showError('Promise Rejection', message, stack);
+          
+          event.preventDefault();
+        });
+        
+        // Console.error capture for mobile debugging
+        var originalConsoleError = console.error;
+        console.error = function() {
+          originalConsoleError.apply(console, arguments);
+          
+          if (gameInfo.isMobile) {
+            var message = Array.prototype.slice.call(arguments).map(function(arg) {
+              if (typeof arg === 'object') {
+                try {
+                  return JSON.stringify(arg).substring(0, 200);
+                } catch (e) {
+                  return String(arg);
+                }
+              }
+              return String(arg);
+            }).join(' ');
+            
+            showError('Console.error', message.substring(0, 500), '');
+          }
+        };
+        
+        // ===== 5. WATCHDOG - DETECT STUCK GAME WITH AUTO-RECOVERY =====
+        var watchdogTimeout = null;
+        var watchdogTriggered = false;
+        var gameStarted = false;
+        var recoveryAttempt = parseInt(sessionStorage.getItem('recoveryAttempt') || '0', 10);
+        var maxRecoveryAttempts = 3;
+        
+        // Expose recovery attempt to game
+        window.recoveryAttempt = recoveryAttempt;
+        
+        function startWatchdog() {
+          if (watchdogTimeout) clearTimeout(watchdogTimeout);
+          
+          // 5 second timeout for first update (reduced from 8 for faster feedback)
+          watchdogTimeout = setTimeout(function() {
+            if (!gameStarted && !watchdogTriggered) {
+              watchdogTriggered = true;
+              console.error('[Watchdog] Game appears stuck - triggering recovery');
+              showWatchdogOverlay();
+            }
+          }, 5000);
+        }
+        
+        function stopWatchdog() {
+          gameStarted = true;
+          if (watchdogTimeout) {
+            clearTimeout(watchdogTimeout);
+            watchdogTimeout = null;
+          }
+          // Clear recovery attempts on successful start
+          sessionStorage.removeItem('recoveryAttempt');
+          window.recoveryAttempt = 0;
+        }
+        
+        function showWatchdogOverlay() {
+          var overlay = document.getElementById('watchdog-overlay');
+          var status = document.getElementById('watchdog-status');
+          
+          if (overlay) {
+            overlay.classList.add('visible');
+          }
+          
+          recoveryAttempt++;
+          sessionStorage.setItem('recoveryAttempt', String(recoveryAttempt));
+          window.recoveryAttempt = recoveryAttempt;
+          
+          if (status) {
+            status.textContent = 'Recovery attempt ' + recoveryAttempt + ' of ' + maxRecoveryAttempts;
+          }
+          
+          // Auto-recovery after 3 seconds
+          setTimeout(function() {
+            if (recoveryAttempt < maxRecoveryAttempts) {
+              if (status) {
+                status.textContent = 'Reloading with safe settings...';
+              }
+              // Force canvas and lower resolution on next load
+              sessionStorage.setItem('forceCanvasRenderer', 'true');
+              sessionStorage.setItem('forceResolution', '1');
+              window.location.reload();
+            } else {
+              if (status) {
+                status.textContent = 'Max attempts reached. Please try Safe Mode manually.';
+              }
+            }
+          }, 3000);
+        }
+        
+        // Expose watchdog controls
+        window.signalGameStarted = stopWatchdog;
+        window.startWatchdog = startWatchdog;
+        
+        // Force canvas fallback (safe mode)
+        window.forceCanvasFallback = function() {
+          try {
+            sessionStorage.setItem('forceCanvasRenderer', 'true');
+            sessionStorage.setItem('forceResolution', '1');
+            sessionStorage.setItem('recoveryAttempt', '1');
+          } catch(e) {}
+          window.location.reload();
+        };
+        
+        // Check if we should force canvas
+        window.shouldForceCanvas = function() {
+          try {
+            return sessionStorage.getItem('forceCanvasRenderer') === 'true';
+          } catch(e) {
+            return false;
+          }
+        };
+        
+        // Clear canvas force after successful load
+        window.clearCanvasForce = function() {
+          try {
+            sessionStorage.removeItem('forceCanvasRenderer');
+            sessionStorage.removeItem('recoveryAttempt');
+          } catch(e) {}
+        };
+        
+        // Force resolution (for recovery)
+        window.getForceResolution = function() {
+          try {
+            var res = sessionStorage.getItem('forceResolution');
+            return res ? parseFloat(res) : null;
+          } catch(e) {
+            return null;
+          }
+        };
+        
+        window.setForceResolution = function(res) {
+          try {
+            sessionStorage.setItem('forceResolution', String(res));
+          } catch(e) {}
+        };
+        
+        // Start watchdog immediately
+        startWatchdog();
+        
+        // ===== 6. WEBGL CONTEXT HANDLING =====
+        var webglRecoveryAttempts = 0;
+        var maxWebglRecovery = 3;
+        
+        function setupWebGLHandlers() {
+          var gameContainer = document.getElementById('game-container');
+          var webglLostOverlay = document.getElementById('webgl-lost-overlay');
+          var countdownEl = document.getElementById('webgl-countdown');
+          
+          if (!gameContainer || !webglLostOverlay) return;
+          
+          function findAndSetupCanvas() {
+            var canvas = gameContainer.querySelector('canvas');
+            
+            if (!canvas) {
+              setTimeout(findAndSetupCanvas, 300);
+              return;
+            }
+            
+            canvas.addEventListener('webglcontextlost', function(event) {
+              console.error('[WebGL] Context lost');
+              event.preventDefault();
+              
+              webglLostOverlay.classList.add('visible');
+              showError('WebGL', 'Graphics context lost', '');
+              
+              // Auto-recovery countdown
+              var countdown = 3;
+              var countdownInterval = setInterval(function() {
+                countdown--;
+                if (countdownEl) {
+                  countdownEl.textContent = 'Auto-recovering in ' + countdown + 's...';
+                }
+                if (countdown <= 0) {
+                  clearInterval(countdownInterval);
+                  webglRecoveryAttempts++;
+                  
+                  if (webglRecoveryAttempts >= maxWebglRecovery) {
+                    // Force canvas fallback after multiple WebGL failures
+                    window.forceCanvasFallback();
+                  } else {
+                    window.location.reload();
+                  }
+                }
+              }, 1000);
+            }, false);
+            
+            canvas.addEventListener('webglcontextrestored', function(event) {
+              console.log('[WebGL] Context restored');
+              webglLostOverlay.classList.remove('visible');
+              
+              try {
+                if (window.game && window.game.scene) {
+                  var activeScenes = window.game.scene.getScenes(true);
+                  if (activeScenes && activeScenes.length > 0) {
+                    activeScenes[0].scene.restart();
+                  }
+                }
+              } catch (e) {
+                console.warn('[WebGL] Scene restart failed:', e);
+                window.location.reload();
+              }
+            }, false);
+            
+            console.log('[WebGL] Context handlers attached');
+          }
+          
+          findAndSetupCanvas();
+        }
+        
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', setupWebGLHandlers);
+        } else {
+          setupWebGLHandlers();
+        }
+        
+        // Expose error display function
+        window.showGameError = showError;
+        
+        console.log('[Debug] Mobile fixes and error handlers initialized. Recovery attempt:', recoveryAttempt);
+      })();
+    </script>
+    
+    <!-- Main game module -->
+  </body>
+</html>
